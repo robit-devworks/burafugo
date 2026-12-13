@@ -105,6 +105,7 @@ function newGame(opt) {
   for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
   const hands = Array.from({ length: np }, () => []);
   deck.forEach((c, i) => hands[i % np].push(c));
+  const turn = Math.floor(R() * np);
   return {
     np, decks, jks, back: false, // back：11 バック中
     R, rule: RULES[opt.rule] || opt.rule || RULES['n-free'],
@@ -113,7 +114,7 @@ function newGame(opt) {
     field: null,           // { r：宣言した位, n：枚数, by：出した人 }
     pile: [],              // 場に出たカード（流れるまで）
     passed: Array(np).fill(false),
-    turn: Math.floor(R() * np), lead: true,
+    turn, first: turn, lead: true, // first：はじめに出した人（順番の ①・2026-12-13・本人）
     // 伏せの残り：ふつうは 1 枚出しの伏せだけ 1 回。rule.hides があれば、本物もうそも 1 枚出しもまとめて、その回数まで
     lim: (RULES[opt.rule] || opt.rule || {}).hides != null,
     dbl: new Array(np).fill((RULES[opt.rule] || opt.rule || {}).dbl ? 1 : 0), // rule.dbl：2 枚伏せの残り（newGame の終わりで入れる）

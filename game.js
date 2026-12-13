@@ -371,7 +371,7 @@ $('passBtn').onclick = () => {
 let srcRect = null; // あなたが出したカードの元の位置
 function flyIn(els, p) {
   const a = appR();
-  const from = p === 0 ? (srcRect || $('hand').getBoundingClientRect()) : $('opps').children[p - 1].getBoundingClientRect();
+  const from = p === 0 ? (srcRect || $('hand').getBoundingClientRect()) : ($('opps').querySelector(`[data-p="${p}"]`) || $('opps')).getBoundingClientRect();
   els.forEach((el, i) => {
     const b = el.getBoundingClientRect();
     const dx = from.left + from.width / 2 - (b.left + b.width / 2), dy = from.top + from.height / 2 - (b.top + b.height / 2);
@@ -384,16 +384,23 @@ function flyIn(els, p) {
 }
 
 // ---- 描く ----
+// 順番の印：はじめに出した人が ①、そこから出す順に ②③…（2026-12-13・本人）
+const ORD = '①②③④⑤⑥⑦⑧';
+const ordOf = p => (g && g.first != null ? ORD[(p - g.first + g.np) % g.np] + ' ' : '');
 function render() {
   if (!g) return;
   const now = performance.now();
   // 相手
   const opps = $('opps'); opps.innerHTML = '';
   const many = g.np > 4; opps.classList.toggle('many', many);
-  for (let p = 1; p < g.np; p++) {
+  // 左上から ①②③… の順に並べる（2026-12-13・本人）
+  const seats = Array.from({ length: g.np - 1 }, (_, i) => i + 1);
+  if (g.first != null) seats.sort((a, b) => (a - g.first + g.np) % g.np - (b - g.first + g.np) % g.np);
+  for (const p of seats) {
     const d = document.createElement('div'), n = g.hands[p].length, place = g.out.indexOf(p);
+    d.dataset.p = p;
     d.className = 'opp' + (g.phase === 'turn' && g.turn === p && place < 0 ? ' turn' : '') + (place >= 0 ? ' out' : '');
-    d.innerHTML = `<div class="nm">${NAMES[p]}</div><div class="ct">${place >= 0 ? (place + 1) + ' 位' : n + ' 枚' + (g.phase === 'turn' && g.turn === p ? (many ? '・…' : '・考え中…') : '')}${g.single[p] ? '' : many ? '・伏済' : '・1 枚伏せ済'}</div><div class="mini">${'<i></i>'.repeat(Math.min(n, many ? 9 : 13))}</div>`;
+    d.innerHTML = `<div class="nm">${ordOf(p)}${NAMES[p]}</div><div class="ct">${place >= 0 ? (place + 1) + ' 位' : n + ' 枚' + (g.phase === 'turn' && g.turn === p ? (many ? '・…' : '・考え中…') : '')}${g.single[p] ? '' : many ? '・伏済' : '・1 枚伏せ済'}</div><div class="mini">${'<i></i>'.repeat(Math.min(n, many ? 9 : 13))}</div>`;
     if (place >= 0) d.insertAdjacentHTML('beforeend', `<span class="tag win">${place + 1} 位</span>`);
     else if (g.passed[p] && g.field) d.insertAdjacentHTML('beforeend', '<span class="tag pass">パス</span>');
     const b = bubbles[p];
@@ -432,7 +439,7 @@ function render() {
   // 自分
   const place = g.out.indexOf(0);
   $('meTop').className = 'meTop' + (myTurn() || myGive() ? ' turn' : '');
-  $('meInfo').textContent = place >= 0 ? `${place + 1} 位！` : `手札 ${g.hands[0].length} 枚・1 枚出しの伏せ：${g.single[0] ? 'あと 1 回' : '使った'}`;
+  $('meInfo').textContent = ordOf(0) + (place >= 0 ? `${place + 1} 位！` : `手札 ${g.hands[0].length} 枚・1 枚出しの伏せ：${g.single[0] ? 'あと 1 回' : '使った'}`);
   const h = $('hand'); h.innerHTML = '';
   const hk = c => (BF.isJk(c) ? 999 : (c % 52) * 2 + (c >= 52)); // 2 組のときも数字の順・ジョーカーは右はし
   const hand = [...g.hands[0]].sort((a, b) => hk(a) - hk(b));
@@ -585,7 +592,7 @@ function hostEv(evs) {
 function viewOf(s) {
   const n = g.np, R = p => rotP(p, s, n), A = a => a.map((_, i) => a[(i + s) % n]);
   return {
-    np: n, decks: g.decks, rule: g.rule, lim: g.lim, rev: g.rev, phase: g.phase, turn: R(g.turn),
+    np: n, decks: g.decks, rule: g.rule, lim: g.lim, rev: g.rev, phase: g.phase, turn: R(g.turn), first: R(g.first),
     hands: A(g.hands).map((h, i) => (i ? h.map(() => -1) : h.slice())),
     out: g.out.map(R), passed: A(g.passed), single: A(g.single),
     field: g.field && { ...g.field, by: R(g.field.by) },
