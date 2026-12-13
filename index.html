@@ -161,6 +161,8 @@ button{font:inherit;border:0;border-radius:12px;cursor:pointer}
 .npSw button{padding:7px 11px!important}
 #title .mBtns{display:flex;flex-direction:column;gap:8px;align-items:stretch}
 #fm{z-index:50}
+.card.bell{background:linear-gradient(160deg,#fff4c9,#f0c24b);color:#7a4a00;border:2px solid #b57d12}
+.card.bell .ix b{font-size:12px}
 #fm input{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:10px;border:0;background:#fff;color:#222;margin-top:4px}
 #fm .row2{display:flex;gap:6px;align-items:center}
 #fm .row2 input{flex:1}
@@ -221,7 +223,7 @@ button{font:inherit;border:0;border-radius:12px;cursor:pointer}
     <h3>うそ！（指摘）</h3>
     <ul><li>伏せたカードが出てから 5 秒以内に、いちばん早く「うそ！」を押した 1 人だけが指摘できる</li><li><b>うそだった</b>：出したカードは戻らない。指摘した人が、出した人に好きなカードを 1 枚押しつける。場が流れて、<span id="ldRule"></span></li><li><b>本物だった</b>：出した人が、指摘した人に好きなカードを 1 枚押しつける。出したカードはそのまま場に残る</li><li>押しつけて上がることはできない（1 枚は残す）</li></ul>
     <h3>ジョーカー・ローカルルール（⚙ ルール設定でえらぶ）</h3>
-    <ul><li><b>ジョーカー</b>（1・2 枚）：どの数字にもなる。表でほかのカードに混ぜてもいい。1 枚だけで出すといちばん強い（革命中も）。伏せたジョーカーは何と言っても本物あつかい</li><li><b>スペ 3 返し</b>：1 枚のジョーカーには ♠3 を出せて、場が流れる</li><li><b>11 バック</b>：J を出すと、場が流れるまで強さが逆</li><li><b>7 渡し</b>：7 を出したら、7 の枚数だけ次の人にカードを渡す</li><li><b>10 捨て</b>：10 を出したら、10 の枚数だけカードを捨てる</li><li><b>Q ボンバー</b>：Q を出したら、Q の枚数だけ数字をえらび、その数字を全員が捨てる（ジョーカーは捨てない）</li><li><b>5 スキップ</b>：5 を出したら、5 の枚数だけ次の人をとばす</li><li><b>階段</b>（6 人以上・トランプ 2 組のときだけ）：同じマークで続いた数字を 3 枚以上まとめて出せる（例：♠5・6・7）。場が階段なら、同じ枚数で、いちばん弱いカードがより強い階段だけ出せる。ジョーカーは入れない。1 枚だけ伏せてよく、伏せたカードを「♠6」のように言う（端を伏せたら上か下かをえらぶ）。同じカードが 2 枚あるので、1 枚持っていてもうそとは言いきれない。4 枚以上は革命。8 切りなどの効果は出ない</li><li>8 切り・革命もはずせる。伏せたカードで言った数字でも効果が出る（うそがばれたら出ない）</li><li><b>3 回勝負・5 回勝負</b>：1 位 = 人数−1 点、2 位 = 人数−2 点…最下位 0 点。合計の勝ち点で総合順位</li></ul>
+    <ul><li><b>ジョーカー</b>（1・2 枚）：どの数字にもなる。表でほかのカードに混ぜてもいい。1 枚だけで出すといちばん強い（革命中も）。伏せたジョーカーは何と言っても本物あつかい</li><li><b>スペ 3 返し</b>：1 枚のジョーカーには ♠3 を出せて、場が流れる</li><li><b>11 バック</b>：J を出すと、場が流れるまで強さが逆</li><li><b>7 渡し</b>：7 を出したら、7 の枚数だけ次の人にカードを渡す</li><li><b>10 捨て</b>：10 を出したら、10 の枚数だけカードを捨てる</li><li><b>Q ボンバー</b>：Q を出したら、Q の枚数だけ数字をえらび、その数字を全員が捨てる（ジョーカーは捨てない）</li><li><b>5 スキップ</b>：5 を出したら、5 の枚数だけ次の人をとばす</li><li><b>階段</b>（6 人以上・トランプ 2 組のときだけ）：同じマークで続いた数字を 3 枚以上まとめて出せる（例：♠5・6・7）。場が階段なら、同じ枚数で、いちばん弱いカードがより強い階段だけ出せる。ジョーカーは入れない。1 枚だけ伏せてよく、伏せたカードを「♠6」のように言う（端を伏せたら上か下かをえらぶ）。同じカードが 2 枚あるので、1 枚持っていてもうそとは言いきれない。4 枚以上は革命。8 切りなどの効果は出ない</li><li><b>🔔 号令の札</b>（1・2 枚）：自分の番なら場に関係なく 1 枚で出せる。出すと、号令をかけた人のほかのみんなが手札から 1 枚えらんで伏せて同時に出し、いちばん強い札を出した人がその札を全部引き取る（同じ強さなら、号令をかけた人の次の人から順に数えて先の人）。場は流れて、引き取った人から。伏せて出してもいい（どの数字と言ってもうそになる。通れば手札が 1 枚へる）</li><li>8 切り・革命もはずせる。伏せたカードで言った数字でも効果が出る（うそがばれたら出ない）</li><li><b>3 回勝負・5 回勝負</b>：1 位 = 人数−1 点、2 位 = 人数−2 点…最下位 0 点。合計の勝ち点で総合順位</li></ul>
     <h3>操作</h3>
     <ul><li>カードをタップでえらぶ・もう一度タップで伏せる・下にスワイプでもどす・えらんだカードを上にスワイプで出す</li><li>右上の 🔊 で音のオンオフ</li><li>人数は 3〜8 人。6 人からはトランプを 2 組使う（同じ数字が 8 枚）</li><li>フレンドマッチ：部屋を作った人がコード（4 けた）を友だちに教えて、そろったら「はじめる」。空いた席は CPU。自分の番は 45 秒で、すぎると自動で出す（パスなど）</li><li>非公開のときは、自分の伏せカードが通ったあと「見せる」ボタンで自分から見せられる（うそなら BLUFF!）</li><li>通った伏せカードを公開するか・うそがばれたらだれから始めるかは、はじめの画面と結果の画面で切りかえる（次の試合から）</li></ul>
     <h3>見ぬくコツ</h3>
@@ -231,7 +233,7 @@ button{font:inherit;border:0;border-radius:12px;cursor:pointer}
   <div class="sheet" id="result"><div class="box"><h2>結果</h2><div class="res" id="resBody"></div><button id="again">もう一度</button><button class="sub" id="optBtn2">⚙ ルール設定（次の試合から）</button><button class="sub" id="leaveBtn" hidden>部屋を出る</button></div></div>
   <div class="sheet" id="opt"><div class="box">
     <h2>⚙ ルール設定</h2>
-    <div id="optRows"></div>
+    <div id="optRows"></div><p style="font-size:12px;opacity:.8;margin:2px 0 8px">🔔 号令の札：出すと、ほかのみんなが 1 枚ずつ伏せて出し合い、いちばん強い札を出した人が全部引き取る（くわしくは右上の「？」）</p>
     <h3>ローカルルール <span style="font-size:12px;opacity:.75">（タップで入れる・はずす）</span></h3>
     <div id="optLocal"></div>
     <button id="optClose">決める</button>
@@ -266,8 +268,8 @@ button{font:inherit;border:0;border-radius:12px;cursor:pointer}
     <div class="subBtns"><button class="sub" id="optBtn">⚙ ルール設定</button><button class="sub" id="ruleBtn">ルールを見る</button></div>
   </div>
 </div>
-<script src="logic.js?v=20261213083212"></script>
-<script src="online.js?v=20261213083212"></script>
-<script src="game.js?v=20261213083212"></script>
+<script src="logic.js?v=20261213130252"></script>
+<script src="online.js?v=20261213130252"></script>
+<script src="game.js?v=20261213130252"></script>
 </body>
 </html>

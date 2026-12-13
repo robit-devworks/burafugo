@@ -106,6 +106,7 @@ function sweepField() {
 function cardEl(c, opt = {}) {
   const d = document.createElement('div');
   if (c < 0 || opt.back) { d.className = 'card back'; d.innerHTML = '<span class="q">?</span>'; }
+  else if (BF.isBell(c)) { d.className = 'card bell'; d.innerHTML = '<span class="ix"><b>号令</b></span><span class="pip">🔔</span>'; }
   else if (BF.isJk(c)) { d.className = 'card joker'; d.innerHTML = '<span class="ix"><b>JK</b><i>★</i></span><span class="pip">🃏</span>'; }
   else {
     const s = c & 3;
@@ -131,7 +132,7 @@ function start() {
   later(loop, 600);
 }
 // 公開・非公開と、うそがばれたらだれからを組み合わせる（logic.js の nl-a・nl-a-rv・nl と同じ形）
-const ruleNow = () => ({ give: '1', sel: 'free', back: false, wrongX: 0, nolead: true, lead: OPT.lead === 'chal' ? undefined : 'next', reveal: !!OPT.reveal, jk: OPT.jk, ...Object.fromEntries(LOCAL.map(([k]) => [k, !!OPT[k]])) });
+const ruleNow = () => ({ bell: OPT.bell || 0, give: '1', sel: 'free', back: false, wrongX: 0, nolead: true, lead: OPT.lead === 'chal' ? undefined : 'next', reveal: !!OPT.reveal, jk: OPT.jk, ...Object.fromEntries(LOCAL.map(([k]) => [k, !!OPT[k]])) });
 function resetUi() {
   got = new Set(); sel = new Map(); claimR = -1; giveSel = new Set(); lastPlay = null; bubbles = {}; logs = [];
   my = { lie: 0, lieOk: 0, caught: 0, trap: 0, chalOk: 0, chalNg: 0 };
@@ -155,18 +156,32 @@ function loop() {
     bombSel = new Set(); render(); if (ON) waitHuman(0, 25000); return;
   }
   if (g.phase === 'bomb' && remote(g.gv.from)) return waitHuman(g.gv.from, 25000);
+  if (g.phase === 'bid') { // 🔔 競り：人の札を待つ（フレンドマッチは 25 秒でおまかせ）
+    const pend = BF.bidPending(g);
+    if (AUTO && pend.includes(0)) { BF.act(g, { t: 'bid', p: 0, card: BF._internal.botBid(g, 0) }); return later(loop, 300); }
+    if (pend.some(q => q === 0 || remote(q))) {
+      if (pend.includes(0) && !giveSel.size) giveSel = new Set();
+      render();
+      if (ON && !bidT) bidT = later(() => { bidT = null; if (g.phase === 'bid') { BF.bidAuto(g); loop(); } }, 25000);
+      if (ON) hostPub();
+      return;
+    }
+    BF.bidAuto(g); return later(loop, 300); // 人がいない競り（号令をかけたのが自分など）はすぐ表に
+  }
+  if (bidT) { clearTimeout(bidT); bidT = null; }
   if (g.turn === 0 && g.hands[0].length && !g.passed[0]) {
     if (AUTO) {
       const mv = BF.choose(g, 0);
+      if (mv && mv.bell !== undefined) { BF.act(g, { t: 'bell', card: mv.bell }); return later(loop, 500); }
       if (mv) mineNote(mv);
-      BF.act(g, mv ? { t: 'play', up: mv.up, hidden: mv.hidden, r: mv.r } : { t: 'pass' });
+      BF.act(g, mv ? { t: 'play', up: mv.up, hidden: mv.hidden, r: mv.r, hr: mv.hr } : { t: 'pass' });
       return later(loop, 500);
     }
     for (const c of [...sel.keys()]) if (!g.hands[0].includes(c)) sel.delete(c); render(); if (ON) waitHuman(0, TURN_MS); return; // あなたの操作を待つ
   }
   if (g.phase === 'turn' && remote(g.turn) && g.hands[g.turn].length && !g.passed[g.turn]) return waitHuman(g.turn, TURN_MS); // 友だちの番
   // CPU が考える時間：出すときは 2.5〜3.5 秒（2026-12-12・本人：3 秒はほしい）・押しつけるときは 1.2 秒
-  later(() => { BF.step(g); loop(); }, AUTO ? 650 : g.phase === 'give' || g.phase === 'bomb' ? 1200 : 2500 + Math.random() * 1000);
+  later(() => { BF.step(g); loop(); }, AUTO ? 650 : g.phase === 'give' || g.phase === 'bomb' || g.phase === 'bid' ? 1200 : 2500 + Math.random() * 1000);
 }
 
 // 出来事を文字と吹き出しにする
@@ -183,6 +198,18 @@ function drain() {
         bub(e.p, `${RK(e.r)}×${e.n}${e.hidden ? ' 伏' : ''}`);
         log(`${SHORT[e.p]}：${RK(e.r)} を ${e.n} 枚${e.hidden ? '（1 枚伏せ）' : ''}`);
       }
+    } else if (e.t === 'bell') {
+      bub(e.p, '🔔 号令！', 'red'); SE.chal(); flash('#ffd34d44');
+      log(`${SHORT[e.p]}：🔔 号令の札！ ほかのみんなが 1 枚ずつ伏せて出す`);
+      toast('🔔 号令！', 'gold', null, '号令をかけた人のほかのみんなが、手札から 1 枚えらんで伏せて出す。いちばん強い札を出した人が、全部引き取る');
+      busyUntil = performance.now() + 1500 * SPEED;
+    } else if (e.t === 'bid') {
+      const best = e.picks.find(([q]) => q === e.taker)[1];
+      log(`競り：${e.picks.map(([q, c]) => `${SHORT[q]} ${BF.name(c)}`).join('・')} → ${SHORT[e.taker]} が ${e.picks.length} 枚引き取る`);
+      bub(e.taker, `${e.picks.length} 枚引き取り`, 'red'); SE.bad();
+      if (e.taker === 0) e.picks.forEach(([, c]) => got.add(c));
+      toast(e.taker === 0 ? 'あなたが引き取る…' : `${SHORT[e.taker]} が引き取る`, 'red', e.picks.map(([, c]) => c), `いちばん強いのは ${SHORT[e.taker]} の ${BF.name(best)}。場が流れて ${SHORT[e.taker]} から`);
+      busyUntil = performance.now() + 2600 * SPEED;
     } else if (e.t === 'pass') { bub(e.p, 'パス'); log(`${SHORT[e.p]}：パス`); SE.pass(); }
     else if (e.t === 'nochal') {
       if (e.card !== undefined) { // 答え合わせ：伏せたカードを見せる
@@ -292,10 +319,12 @@ $('chalBtn').onclick = () => {
 // ---- あなたの操作 ----
 function myTurn() { return g && g.phase === 'turn' && g.turn === 0 && g.hands[0].length > 0 && !g.passed[0] && !AUTO; }
 function myGive() { return g && g.phase === 'give' && g.gv.from === 0 && !AUTO; }
+function myBid() { return g && g.phase === 'bid' && BF.bidPending(g).includes(0) && !AUTO; }
 function myBomb() { return g && g.phase === 'bomb' && g.gv.from === 0 && !AUTO; }
 
 // タップ：えらぶ → もう一度で伏せる（ほかに伏せたカードがあればそれは表にもどす）→ もう一度で表にもどす
 function tapCard(c) {
+  if (myBid()) { if (BF.isBell(c)) return; giveSel = new Set([c]); SE.pick(); return render(); }
   if (myGive()) {
     if (!giveSel.has(c)) { if (giveSel.size >= g.gv.k && g.gv.k === 1) giveSel.clear(); if (giveSel.size < g.gv.k) giveSel.add(c); SE.pick(); }
     return render();
@@ -310,7 +339,7 @@ function tapCard(c) {
 }
 // 下にスワイプ：えらぶのをやめる
 function unpick(c) {
-  if (myGive()) { giveSel.delete(c); SE.drop(); return render(); }
+  if (myGive() || myBid()) { giveSel.delete(c); SE.drop(); return render(); }
   if (!myTurn()) return;
   if (sel.has(c)) SE.drop();
   sel.delete(c); claimR = -1; render();
@@ -360,6 +389,7 @@ function mineNote(mv) {
 
 $('playBtn').onclick = () => {
   if (myBomb()) { if (bombSel.size !== g.gv.k) return; const ranks = [...bombSel]; bombSel = new Set(); return doAct({ t: 'bomb', ranks }); }
+  if (myBid()) { if (giveSel.size !== 1) return; const card = [...giveSel][0]; giveSel = new Set(); return doAct({ t: 'bid', p: 0, card }); }
   if (myGive()) {
     if (giveSel.size !== g.gv.k) return;
     const cards = [...giveSel]; giveSel = new Set();
@@ -367,6 +397,7 @@ $('playBtn').onclick = () => {
   }
   if (!myTurn()) return;
   const cur = current();
+  if (cur.up.length === 1 && cur.hidden < 0 && BF.isBell(cur.up[0])) { sel = new Map(); return doAct({ t: 'bell', card: cur.up[0] }); }
   if (BF.checkPlay(g, 0, cur.up, cur.hidden, cur.r, cur.hr)) return;
   mineNote(cur);
   const sels = [...document.querySelectorAll('#hand .card.up, #hand .card.hid')];
@@ -457,7 +488,7 @@ function render() {
   $('meTop').className = 'meTop' + (myTurn() || myGive() ? ' turn' : '');
   $('meInfo').textContent = ordOf(0) + (place >= 0 ? `${place + 1} 位！` : `手札 ${g.hands[0].length} 枚・1 枚出しの伏せ：${g.single[0] ? 'あと 1 回' : '使った'}`);
   const h = $('hand'); h.innerHTML = '';
-  const hk = c => (BF.isJk(c) ? 999 : (c % 52) * 2 + (c >= 52)); // 2 組のときも数字の順・ジョーカーは右はし
+  const hk = c => (BF.isBell(c) ? 998 : BF.isJk(c) ? 999 : (c % 52) * 2 + (c >= 52)); // 2 組のときも数字の順・ジョーカーは右はし
   const hand = [...g.hands[0]].sort((a, b) => hk(a) - hk(b));
   // 9 枚以上は 2 段。はばに入らないときは少し重ねる
   const rows = hand.length > 8 ? 2 : 1, per = Math.ceil(hand.length / rows) || 1;
@@ -466,7 +497,7 @@ function render() {
     const row = document.createElement('div'); row.className = 'row';
     hand.slice(r * per, (r + 1) * per).forEach((c, i) => {
       const s = sel.get(c);
-      const el = cardEl(c, { cls: (myGive() ? (giveSel.has(c) ? 'pick' : '') : (s || '')) + (got.has(c) ? ' got' : ''), lbl: got.has(c) ? 'もらった' : '' });
+      const el = cardEl(c, { cls: (myGive() || myBid() ? (giveSel.has(c) ? 'pick' : '') : (s || '')) + (got.has(c) ? ' got' : ''), lbl: got.has(c) ? 'もらった' : '' });
       if (i) el.style.marginLeft = (step - cw) + 'px';
       bindCard(el, c);
       row.appendChild(el);
@@ -478,11 +509,14 @@ function render() {
   wasMy = mine;
   $('me').classList.toggle('turn', mine);
   const fx = g.gv && g.gv.fx;
-  $('meTop').querySelector('.nm').textContent = myBomb() ? 'あなた：Q ボンバー' : myGive() ? (fx === 'seven' ? 'あなた：7 渡し' : fx === 'ten' ? 'あなた：10 捨て' : 'あなた：押しつける') : myTurn() ? 'あなたの番' : 'あなた';
+  $('meTop').querySelector('.nm').textContent = myBid() ? 'あなた：🔔 競り' : myBomb() ? 'あなた：Q ボンバー' : myGive() ? (fx === 'seven' ? 'あなた：7 渡し' : fx === 'ten' ? 'あなた：10 捨て' : 'あなた：押しつける') : myTurn() ? 'あなたの番' : 'あなた';
   // ボタンと説明
   const ranks = $('ranks'), hint = $('hint'), pb = $('playBtn'), ps = $('passBtn');
   ranks.hidden = true; hint.className = 'hint';
-  if (myBomb()) {
+  if (myBid()) {
+    hint.textContent = `🔔 競り：手札から 1 枚えらんで伏せて出す。いちばん強い札を出した人が、みんなの札を全部引き取る${g.hands[0].filter(c => !BF.isBell(c)).length === 1 ? '（最後の 1 枚。引き取らなければ上がり）' : ''}`;
+    pb.textContent = giveSel.size ? `${BF.name([...giveSel][0])} を伏せて出す` : '1 枚えらんで'; pb.disabled = giveSel.size !== 1; ps.disabled = true;
+  } else if (myBomb()) {
     ranks.hidden = false; ranks.innerHTML = '';
     for (let r = 0; r < 13; r++) {
       const b = document.createElement('button'); b.textContent = RK(r); if (bombSel.has(r)) b.className = 'on';
@@ -502,6 +536,9 @@ function render() {
     if (!sel.size) {
       hint.textContent = g.field ? (g.field.kd ? `${KD({ lo: g.field.r, n: g.field.n, s: 0 }).slice(1)} より強い ${g.field.n} 枚の階段（同じマークで続いた数字）。タップ：えらぶ→伏せる・↑出す` : `${RK(g.field.r)} より強い数字を ${g.field.n} 枚。タップ：えらぶ→伏せる・↑出す・↓もどす`) : 'あなたから。タップ：えらぶ→伏せる・↑出す・↓もどす';
       pb.textContent = '出す'; pb.disabled = true;
+    } else if (cur.up.length === 1 && cur.hidden < 0 && BF.isBell(cur.up[0])) {
+      hint.textContent = '号令の札：場に関係なく出せる。ほかのみんなが 1 枚ずつ伏せて出し、いちばん強い札を出した人が全部引き取る';
+      pb.textContent = '🔔 号令をかける'; pb.disabled = false;
     } else {
       if (!cur.up.length && cur.hidden >= 0) { // 1 枚だけ伏せる：何と言うかえらぶ
         ranks.hidden = false; ranks.innerHTML = '';
@@ -532,7 +569,7 @@ function render() {
     }
   } else {
     pb.textContent = '出す'; pb.disabled = true; ps.disabled = true;
-    hint.textContent = g.phase === 'over' ? '' : place >= 0 ? '上がり！ ほかの人を待っています' : g.phase === 'chal' ? '' : `${SHORT[g.turn]} の番`;
+    hint.textContent = g.phase === 'over' ? '' : place >= 0 ? '上がり！ ほかの人を待っています' : g.phase === 'chal' ? '' : g.phase === 'bid' ? '🔔 競り：みんなが札をえらんでいます…' : `${SHORT[g.turn]} の番`;
   }
   // 非公開で、あなたの伏せカードが通ったら「見せる」
   const sb = $('showBtn'), canShow = !AUTO && g.hid && g.hid[0] && g.phase !== 'over';
@@ -579,7 +616,7 @@ function showResult() {
 // 友だちは操作（a）を送るだけ。ホストはいつも席 0。空いた席は CPU。
 // DB：burafugo/rooms/{4 けた}/i（部屋の情報）・m/{uid}（入った人）・p/{uid}（つながっている）・v/{uid}（見える分）・a/{uid}（操作）
 const TURN_MS = 45000; // 自分の番の持ち時間（すぎると自動で出す）
-let SER = null, ON = null, chalId = 0, humT = null, humSeat = -1, gView = null;
+let bidT = null, SER = null, ON = null, chalId = 0, humT = null, humSeat = -1, gView = null;
 const GUEST = () => !!(ON && !ON.host);
 const remote = p => !!(ON && ON.host && ON.uidOf[p]);
 const roomP = c => 'burafugo/rooms/' + c;
@@ -609,6 +646,7 @@ function hostEv(evs) {
       if (e.t === 'draw' && e.p !== s) x.c = -1;
       if (e.hits) x.hits = e.hits.map(h => ({ ...h, p: rotP(h.p, s, g.np) }));
       if (e.who) x.who = e.who.map(q => rotP(q, s, g.np));
+      if (e.picks) { x.picks = e.picks.map(([q, c]) => [rotP(q, s, g.np), c]); x.taker = rotP(e.taker, s, g.np); }
       L.push({ k: ON.evK[s] = (ON.evK[s] || 0) + 1, e: x });
     }
     if (L.length > 40) L.splice(0, L.length - 40);
@@ -624,6 +662,7 @@ function viewOf(s) {
     pend: g.pend && { p: R(g.pend.p), r: g.pend.r, n: g.pend.n, up: g.pend.up.slice(), kd: g.pend.kd },
     gv: g.gv && { from: R(g.gv.from), to: R(g.gv.to), k: g.gv.k, fx: g.gv.fx },
     back: g.back,
+    bid: g.bid && { from: R(g.bid.from), who: g.bid.who.map(R), picks: Object.fromEntries(Object.keys(g.bid.picks).map(q => [R(+q), -1])) }, // 競り（だれが出したかだけ）
     sr: SER && { n: SER.n, i: SER.i, pts: A(SER.pts) }, // 勝ち点
     hid: g.hid && g.hid[s] ? { 0: g.hid[s] } : null,
     co: chalT && g.phase === 'chal' ? chalT.id : 0, // 「うそ！」の 5 秒が始まった印
@@ -647,7 +686,9 @@ function onRemote(s, a) {
   if (a.t === 'show') { if (BF.show(g, s)) { drain(); render(); } return; }
   if (a.t === 'bomb') { if (g.phase === 'bomb' && g.gv.from === s && BF.act(g, { t: 'bomb', ranks: a.ranks })) { clearHum(); loop(); } return; }
   if (a.t === 'give') { if (g.phase === 'give' && g.gv.from === s && Array.isArray(a.cards) && BF.act(g, { t: 'give', cards: a.cards })) { clearHum(); loop(); } return; }
+  if (a.t === 'bid') { if (g.phase === 'bid' && BF.act(g, { t: 'bid', p: s, card: a.card })) loop(); else { ON.last = {}; hostPub(); } return; }
   if (g.phase !== 'turn' || g.turn !== s) return;
+  if (a.t === 'bell') { if (BF.act(g, { t: 'bell', card: a.card })) { clearHum(); loop(); } return; }
   const ok = a.t === 'pass' ? BF.act(g, { t: 'pass' }) : a.t === 'play' && Array.isArray(a.up) && BF.act(g, { t: 'play', up: a.up, hidden: a.hidden, r: a.r, hr: a.hr });
   if (ok) { clearHum(); loop(); } else { ON.last = {}; hostPub(); } // 出せなかったら、いまの形を送りなおす
 }
@@ -817,6 +858,7 @@ const optSave = () => localStorage.setItem('burafugo-opts', JSON.stringify(OPT))
 const OPT_ROWS = [
   ['ser', '勝負', [[1, '1 回'], [3, '3 回'], [5, '5 回']]],
   ['jk', 'ジョーカー', [[0, 'なし'], [1, '1 枚'], [2, '2 枚']]],
+  ['bell', '🔔 号令の札', [[0, 'なし'], [1, '1 枚'], [2, '2 枚']]],
   ['reveal', '通った伏せカード', [[true, '公開'], [false, '非公開']]],
   ['lead', 'ばれたら先手', [['next', '次の人'], ['chal', '指摘した人']]],
 ];
@@ -840,7 +882,7 @@ function optRender() {
 }
 function rvShow() {
   const loc = LOCAL.filter(L => !L[3] && locOn(L)).map(L => L[1]), off = LOCAL.filter(L => L[3] && !locOn(L)).map(L => L[1] + 'なし');
-  $('optSum').textContent = `${OPT.ser > 1 ? OPT.ser + ' 回勝負' : '1 回勝負'}・ジョーカー ${OPT.jk ? OPT.jk + ' 枚' : 'なし'}・伏せカード${OPT.reveal ? '公開' : '非公開'}` + (loc.length || off.length ? `・${[...loc, ...off].join('・')}` : '');
+  $('optSum').textContent = `${OPT.ser > 1 ? OPT.ser + ' 回勝負' : '1 回勝負'}・ジョーカー ${OPT.jk ? OPT.jk + ' 枚' : 'なし'}・伏せカード${OPT.reveal ? '公開' : '非公開'}` + (loc.length || off.length ? `・${[...loc, ...off].join('・')}` : '') + (OPT.bell ? `・🔔 号令の札 ${OPT.bell} 枚` : '');
   $('ldRule').textContent = OPT.lead === 'chal' ? '指摘した人から' : 'うそをついた人の次の人から';
   $('rvRule').textContent = OPT.reveal ? 'そのあと伏せたカードを表にして、みんなに見せる（答え合わせ。うそでもおとがめなし）' : '伏せたカードはだれにも見せない（うそだったかは分からないまま）';
 }
