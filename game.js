@@ -132,7 +132,7 @@ function start() {
   later(loop, 600);
 }
 // 公開・非公開と、うそがばれたらだれからを組み合わせる（logic.js の nl-a・nl-a-rv・nl と同じ形）
-const ruleNow = () => ({ bell: OPT.bell || 0, give: '1', sel: 'free', back: false, wrongX: 0, nolead: true, lead: OPT.lead === 'chal' ? undefined : 'next', reveal: !!OPT.reveal, jk: OPT.jk, ...Object.fromEntries(LOCAL.map(([k]) => [k, !!OPT[k]])) });
+const ruleNow = () => ({ bell: BELL_ON ? OPT.bell || 0 : 0, give: '1', sel: 'free', back: false, wrongX: 0, nolead: true, lead: OPT.lead === 'chal' ? undefined : 'next', reveal: !!OPT.reveal, jk: OPT.jk, ...Object.fromEntries(LOCAL.map(([k]) => [k, !!OPT[k]])) });
 function resetUi() {
   got = new Set(); sel = new Map(); claimR = -1; giveSel = new Set(); lastPlay = null; bubbles = {}; logs = [];
   my = { lie: 0, lieOk: 0, caught: 0, trap: 0, chalOk: 0, chalNg: 0 };
@@ -855,10 +855,12 @@ const LOCAL = [ // [キー, 名前, 説明, はじめから入っている（no8
 let OPT = { reveal: localStorage.getItem('burafugo-reveal') !== '0', lead: localStorage.getItem('burafugo-lead') === 'chal' ? 'chal' : 'next', jk: 0, ser: 1 };
 try { Object.assign(OPT, JSON.parse(localStorage.getItem('burafugo-opts') || '{}')); } catch (_) {}
 const optSave = () => localStorage.setItem('burafugo-opts', JSON.stringify(OPT));
+// 🔔 号令の札は一旦しまう（2026-12-13・本人）。true にすると設定に戻る
+const BELL_ON = false;
 const OPT_ROWS = [
+  ...(BELL_ON ? [['bell', '🔔 号令の札', [[0, 'なし'], [1, '1 枚'], [2, '2 枚']]]] : []),
   ['ser', '勝負', [[1, '1 回'], [3, '3 回'], [5, '5 回']]],
   ['jk', 'ジョーカー', [[0, 'なし'], [1, '1 枚'], [2, '2 枚']]],
-  ['bell', '🔔 号令の札', [[0, 'なし'], [1, '1 枚'], [2, '2 枚']]],
   ['reveal', '通った伏せカード', [[true, '公開'], [false, '非公開']]],
   ['lead', 'ばれたら先手', [['next', '次の人'], ['chal', '指摘した人']]],
 ];
@@ -882,7 +884,7 @@ function optRender() {
 }
 function rvShow() {
   const loc = LOCAL.filter(L => !L[3] && locOn(L)).map(L => L[1]), off = LOCAL.filter(L => L[3] && !locOn(L)).map(L => L[1] + 'なし');
-  $('optSum').textContent = `${OPT.ser > 1 ? OPT.ser + ' 回勝負' : '1 回勝負'}・ジョーカー ${OPT.jk ? OPT.jk + ' 枚' : 'なし'}・伏せカード${OPT.reveal ? '公開' : '非公開'}` + (loc.length || off.length ? `・${[...loc, ...off].join('・')}` : '') + (OPT.bell ? `・🔔 号令の札 ${OPT.bell} 枚` : '');
+  $('optSum').textContent = `${OPT.ser > 1 ? OPT.ser + ' 回勝負' : '1 回勝負'}・ジョーカー ${OPT.jk ? OPT.jk + ' 枚' : 'なし'}・伏せカード${OPT.reveal ? '公開' : '非公開'}` + (loc.length || off.length ? `・${[...loc, ...off].join('・')}` : '') + (BELL_ON && OPT.bell ? `・🔔 号令の札 ${OPT.bell} 枚` : '');
   $('ldRule').textContent = OPT.lead === 'chal' ? '指摘した人から' : 'うそをついた人の次の人から';
   $('rvRule').textContent = OPT.reveal ? 'そのあと伏せたカードを表にして、みんなに見せる（答え合わせ。うそでもおとがめなし）' : '伏せたカードはだれにも見せない（うそだったかは分からないまま）';
 }
