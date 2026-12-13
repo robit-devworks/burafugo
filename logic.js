@@ -132,8 +132,62 @@ function newGame(opt) {
 const str = (g, r) => (r === JK ? 13 : g.rev !== !!g.back ? 12 - r : r);
 // rule.eq：伏せたまま通った出し方には、同じ数字でも上から出せる（伏せると少し弱くなる・2026-12-11・本人）
 // rule.sp3：1 枚のジョーカーには 3（♠3）だけ出せる（スペ 3 返し）
-const beats = (g, r, n) => !g.field || (g.field.n === n && (str(g, r) > str(g, g.field.r) || g.field.h && r === g.field.r || g.rule.sp3 && n === 1 && g.field.r === JK && r === 0));
+const beats = (g, r, n) => !g.field || (!g.field.kd && g.field.n === n && (str(g, r) > str(g, g.field.r) || g.field.h && r === g.field.r || g.rule.sp3 && n === 1 && g.field.r === JK && r === 0));
 const alive = (g, p) => g.hands[p].length > 0;
+// ---- 階段（rule.kd・トランプ 2 組のときだけ・2026-12-13・本人）----
+// 同じマークで続いた数字を 3 枚以上（3〜2 の順・ジョーカーは入れない）。場が階段なら、同じ枚数で、いちばん弱いカードが強い階段だけ出せる
+// 1 枚だけ伏せてよい。伏せたカードは「どの数字のどのマークか」が決まる（2 組なので同じカードは 2 枚ある）
+const kdOn = g => !!g.rule.kd && g.decks >= 2;
+const suitOf = c => c & 3;
+const kdStr = (g, lo, n) => (g.rev !== !!g.back ? 12 - (lo + n - 1) : lo);
+const beatsKd = (g, lo, n) => !g.field || (!!g.field.kd && g.field.n === n && kdStr(g, lo, n) > kdStr(g, g.field.r, g.field.n));
+// 表のカード up・伏せたカード hidden・伏せたカードの数字 hr から階段を読む。階段の形でなければ null
+//  → { lo, n, s, hr（伏せたカードの数字・決まらないときは -1）, opts（伏せたカードがなれる数字）}
+function kdRead(g, up, hidden, hr) {
+  if (!kdOn(g) || !Array.isArray(up)) return null;
+  const n = up.length + (hidden >= 0 ? 1 : 0);
+  if (n < 3 || up.length < 2 || up.some(isJk)) return null;
+  const rs = up.map(rankOf), s = suitOf(up[0]);
+  if (new Set(rs).size !== rs.length || up.some(c => suitOf(c) !== s)) return null;
+  const lo = Math.min(...rs), hi = Math.max(...rs);
+  if (hidden < 0) return hi - lo + 1 === n ? { lo, n, s, hr: -1, opts: [] } : null;
+  let opts = [];
+  if (hi - lo + 1 === n) { for (let r = lo; r <= hi; r++) if (!rs.includes(r)) opts.push(r); }
+  else if (hi - lo + 1 === n - 1) { if (lo > 0) opts.push(lo - 1); if (hi < 12) opts.push(hi + 1); }
+  if (!opts.length) return null;
+  const h = opts.length === 1 ? opts[0] : opts.includes(hr) ? hr : -1;
+  return { lo: h >= 0 ? Math.min(lo, h) : lo, n, s, hr: h, opts };
+}
+const kdLie = (k, hidden) => hidden >= 0 && !isJk(hidden) && !(rankOf(hidden) === k.hr && suitOf(hidden) === k.s);
+// 伏せた階段のカード（数字 r・マーク s）が「ありえない」と p に分かるか（2 枚とも居場所が分かっている）
+function impossibleKd(g, p, by, r, s) {
+  const jkU = (g.jks || []).filter(c => !(g.hands[p].includes(c) && p !== by) && !(g.pub[c] >= 0 && g.pub[c] !== by)).length;
+  let known = 0;
+  for (let d = 0; d < g.decks; d++) {
+    const c = d * 52 + r * 4 + s;
+    if (g.hands[p].includes(c) && p !== by) known++;
+    else if (g.pub[c] >= 0 && g.pub[c] !== by) known++;
+  }
+  return g.decks - known + jkU < 1;
+}
+// 伏せたい階段のカードのうち、もうみんなに見えたもの（場に出た）の数。1 枚見えていると、もう 1 枚を持っている人には必ずばれる
+const kdSeen = (g, p, r, s) => { let k = 0; for (let d = 0; d < g.decks; d++) { const c = d * 52 + r * 4 + s; if (g.pub[c] >= 0 && g.pub[c] !== p) k++; } return k; };
+// ボットが出せる階段（本物と、1 枚たりないところを伏せるうそ。ばれやすいうそはつかない）
+function kdOpts(g, p) {
+  if (!kdOn(g) || g.field && !g.field.kd) return [];
+  const h = g.hands[p], out = [];
+  for (let s = 0; s < 4; s++) {
+    const at = new Array(13).fill(-1);
+    for (const c of h) if (!isJk(c) && suitOf(c) === s) at[rankOf(c)] = c;
+    for (const n of g.field ? [g.field.n] : [3, 4, 5]) for (let lo = 0; lo + n <= 13; lo++) {
+      if (!beatsKd(g, lo, n)) continue;
+      const rr = Array.from({ length: n }, (_, i) => lo + i), miss = rr.filter(r => at[r] < 0);
+      if (!miss.length) out.push({ kd: true, r: lo, n, s, up: rr.map(r => at[r]), hr: -1, lie: false });
+      else if (miss.length === 1 && h.length >= n && !impossibleKd(g, p, p, miss[0], s) && kdSeen(g, p, miss[0], s) === 0) out.push({ kd: true, r: lo, n, s, up: rr.filter(r => r !== miss[0]).map(r => at[r]), hr: miss[0], lie: true });
+    }
+  }
+  return out;
+}
 // 人が操作する席（フレンドマッチでは何人も・g.human は数か配列）
 const isHuman = (g, p) => Array.isArray(g.human) ? g.human.includes(p) : p === g.human;
 function counts(h) { const c = new Array(14).fill(0); for (const x of h) c[rankOf(x)]++; return c; }
@@ -224,6 +278,26 @@ function choose(g, p) {
   const fin = opts.find(o => o.n === h.length && !o.lie) || good.find(o => o.n === h.length);
   if (fin) pick = fin;
   else if (good.length && useNow && R() < B.lie) pick = good.find(o => o.two) || good[0];
+  // 階段（rule.kd）
+  const kds = kdOpts(g, p);
+  if (kds.length && !fin) {
+    const mx = o => Math.max(...o.up.map(c => str(g, rankOf(c))), o.hr >= 0 ? str(g, o.hr) : 0);
+    const hon = kds.filter(o => !o.lie).sort((a, b) => mx(a) - mx(b) || b.n - a.n);
+    const kl = kds.filter(o => o.lie).sort((a, b) => mx(a) - mx(b) || b.n - a.n);
+    const junkKd = o => h.filter(x => !isJk(x) && !o.up.includes(x)).sort(byStr).find(x => cnt[rankOf(x)] === 1) ?? h.filter(x => !isJk(x) && !o.up.includes(x)).sort(byStr)[0];
+    let k = null;
+    if (hon.find(o => o.n === h.length)) k = hon.find(o => o.n === h.length);
+    else if (g.field) k = hon[0] || (kl.length && R() < B.lie ? kl[0] : null); // 場が階段：出せる中でいちばん弱い階段
+    else if (hon.length && (mx(hon[0]) <= 8 || h.length <= hon[0].n + 3) && R() < 0.8) k = hon[0]; // 先に出すとき：弱い階段で手札を減らす
+    else if (kl.length && mx(kl[0]) <= 7 && R() < B.lie * 0.4) k = kl[0];
+    if (k) {
+      const up = [...k.up];
+      let hidden = -1, hr = k.hr;
+      if (k.lie) { hidden = junkKd(k); if (hidden === undefined) k = null; }
+      else if (R() < B.trap * 0.5) { const i = Math.floor(R() * up.length); hidden = up.splice(i, 1)[0]; hr = rankOf(hidden); } // わな：本物を伏せる
+      if (k) return { r: k.r, n: k.n, up, hidden, hr, kd: { lo: k.r, n: k.n, s: k.s, hr } };
+    }
+  }
   if (!pick) return null;
   // 出すカードを決める
   const real = h.filter(x => rankOf(x) === pick.r).sort((a, b) => (g.field && g.field.r === JK ? (a & 3) - (b & 3) : 0) || byStr(a, b)).slice(0, pick.two ? pick.n - 2 : pick.lie ? pick.n - 1 : pick.n);
@@ -277,12 +351,13 @@ function doPlay(g, p, mv) {
   const h = g.hands[p], cards = [...mv.up]; if (mv.hidden >= 0) cards.push(mv.hidden); if (h2 >= 0) { cards.push(h2); g.dbl[p]--; g.st.dbl = (g.st.dbl || 0) + 1; }
   for (const c of cards) h.splice(h.indexOf(c), 1);
   g.st.plays++;
-  const isLie = mv.hidden >= 0 && !isJk(mv.hidden) && rankOf(mv.hidden) !== mv.r || h2 >= 0 && !isJk(h2) && rankOf(h2) !== mv.r; // 伏せたジョーカーはうそにならない
+  const isLie = mv.kd ? kdLie(mv.kd, mv.hidden) : mv.hidden >= 0 && !isJk(mv.hidden) && rankOf(mv.hidden) !== mv.r || h2 >= 0 && !isJk(h2) && rankOf(h2) !== mv.r; // 伏せたジョーカーはうそにならない
   if (h2 >= 0 && isLie) g.st.dblLie = (g.st.dblLie || 0) + 1;
   if (mv.hidden >= 0) { if (isLie) g.st.lie++; else g.st.trap++; if ((mv.n === 1 || g.lim) && h2 < 0) g.single[p]--; if (mv.n === 1 && isLie) g.st.sLie++; }
   for (const c of mv.up) g.pub[c] = DISC;
-  g.pend = { p, r: mv.r, n: mv.n, up: [...mv.up], hidden: mv.hidden, hidden2: h2, isLie, cards };
-  ev(g, { t: 'play', p, r: mv.r, n: mv.n, up: [...mv.up], hidden: mv.hidden >= 0, two: h2 >= 0 });
+  const kd = mv.kd ? { lo: mv.kd.lo, n: mv.kd.n, s: mv.kd.s, hr: mv.hidden >= 0 ? mv.kd.hr : -1 } : null;
+  g.pend = { p, r: mv.r, n: mv.n, up: [...mv.up], hidden: mv.hidden, hidden2: h2, isLie, cards, kd };
+  ev(g, { t: 'play', p, r: mv.r, n: mv.n, up: [...mv.up], hidden: mv.hidden >= 0, two: h2 >= 0, kd });
   if (mv.hidden >= 0) { g.phase = 'chal'; return; }
   place(g, false);
 }
@@ -292,7 +367,8 @@ function botChal(g) {
   const pd = g.pend, want = [];
   for (let q = 0; q < g.np; q++) {
     if (q === pd.p || isHuman(g, q) || !alive(g, q)) continue;
-    if (impossible(g, q, pd.p, pd.r, pd.up, pd.hidden2 >= 0 ? 2 : 1) || g.R() < g.bots[q].chal) want.push(q);
+    const imp = pd.kd ? impossibleKd(g, q, pd.p, pd.kd.hr, pd.kd.s) : impossible(g, q, pd.p, pd.r, pd.up, pd.hidden2 >= 0 ? 2 : 1);
+    if (imp || g.R() < g.bots[q].chal) want.push(q);
   }
   return want;
 }
@@ -312,7 +388,7 @@ function resolveChal(g, q) {
   if (pd.hidden2 >= 0 && pd.isLie) g.st.dblCaught = (g.st.dblCaught || 0) + 1;
   ev(g, { t: 'chal', q, p, lie: pd.isLie, card: pd.hidden, card2: pd.hidden2, lead: g.rule.lead === 'next' ? nextAlive(g, p) : q });
   if (pd.isLie) { // うそがばれた：手札に戻し、指摘した人から押しつけられ、指摘した人から始める
-    g.st.caught++; g.burnt[p].add(pd.r);
+    g.st.caught++; if (!pd.kd) g.burnt[p].add(pd.r);
     const h = g.hands[p];
     if (g.rule.back === 'hidden') { h.push(pd.hidden); g.pub[pd.hidden] = p; g.pile.push(...pd.up); } // 伏せたカードだけ戻す
     else if (g.rule.back !== false) for (const c of pd.cards) { h.push(c); g.pub[c] = p; }
@@ -364,18 +440,19 @@ function place(g, ok) {
   }
   // rule.nolead：伏せて出した出し方で場が流れても、出した人は先手を取れない（次の人から・案 3）
   const prevR = g.field ? g.field.r : -1;
-  g.field = { r: pd.r, n: pd.n, by: p, h: !!(g.rule.eq && ok && pd.hidden >= 0), nl: !!(g.rule.nolead && pd.hidden >= 0 && !(g.rule.nlReal && pd.isLie)) }; g.lead = false;
+  g.field = { r: pd.r, n: pd.n, by: p, h: !!(g.rule.eq && ok && pd.hidden >= 0), nl: !!(g.rule.nolead && pd.hidden >= 0 && !(g.rule.nlReal && pd.isLie)), kd: !!pd.kd }; g.lead = false;
   finishCheck(g, p);
   if (pd.n >= 4 && !g.rule.noRev) { g.rev = !g.rev; ev(g, { t: 'rev', on: g.rev }); }
-  if (g.rule.j11 && pd.r === RJ) { g.back = !g.back; ev(g, { t: 'back', p, on: g.back }); } // 11 バック：流れるまで強さが逆
+  if (g.rule.j11 && !pd.kd && pd.r === RJ) { g.back = !g.back; ev(g, { t: 'back', p, on: g.back }); } // 11 バック：流れるまで強さが逆
   // 指摘されずに通ったら場を流す：'lie' うそのときだけ／'hidden' 伏せて出したら本物でも
   const flush = ok && pd.hidden >= 0 && (g.rule.flush === 'hidden' || g.rule.flush === 'lie' && pd.isLie);
   if (flush) g.st.flush++;
   g.phase = 'turn';
-  g.pc = { p, r: pd.r, n: pd.n, flush, sp3: g.rule.sp3 && prevR === JK && pd.r === 0 && pd.n === 1 };
+  g.pc = { p, r: pd.r, n: pd.n, kd: !!pd.kd, flush, sp3: g.rule.sp3 && prevR === JK && pd.r === 0 && pd.n === 1 };
   if (overCheck(g)) return;
   // 選ぶ効果（7 渡し・10 捨て・Q ボンバー）を順に
   g.fxq = [];
+  if (pd.kd) return runFx(g); // 階段では 7 渡しなどの効果は出ない
   if (g.rule.s7 && pd.r === R7) g.fxq.push({ t: 'seven', k: pd.n });
   if (g.rule.t10 && pd.r === R10) g.fxq.push({ t: 'ten', k: pd.n });
   if (g.rule.qb && pd.r === RQ) g.fxq.push({ t: 'bomb', k: pd.n });
@@ -430,11 +507,11 @@ function placeEnd(g) {
   const p = pc.p, flush = pc.flush;
   // いちばん強い位（ふつうは 2・革命中は 3）が出たら、もう出せる人はいないので流す（みんながパスしたのと同じ・2026-12-13・本人）
   // ジョーカーも、スペ 3 返しがなければもう出せる人はいない。スペ 3 返しのあとも流す
-  const top = str(g, pc.r) >= 12 && !g.field.h && !(pc.r === JK && g.rule.sp3), eight = pc.r === R8 && !g.rule.no8;
+  const top = !pc.kd && str(g, pc.r) >= 12 && !g.field.h && !(pc.r === JK && g.rule.sp3), eight = !pc.kd && pc.r === R8 && !g.rule.no8;
   if (eight || flush || top || pc.sp3) { const nl = g.field.nl; ev(g, { t: 'flush', p, why: flush ? 'pass' : eight ? '8' : pc.sp3 ? 'sp3' : 'top', r: pc.r, nl }); clearField(g, nl ? nextAlive(g, p) : p); return; }
   let t = nextAlive(g, p);
   // 5 スキップ：5 の枚数だけ、次の人をとばす（出せる人が残るまで）
-  if (g.rule.s5 && pc.r === R5) {
+  if (g.rule.s5 && !pc.kd && pc.r === R5) {
     const act = q => q !== p && alive(g, q) && !g.passed[q];
     let left = g.hands.filter((_, q) => act(q)).length - 1;
     const sk = [];
@@ -471,21 +548,31 @@ function act(g, a) {
   if (g.phase !== 'turn') return false;
   const p = g.turn;
   if (a.t === 'pass') { if (!g.field) return false; g.passed[p] = true; ev(g, { t: 'pass', p }); afterMove(g); return true; }
-  const why = checkPlay(g, p, a.up, a.hidden ?? -1, a.r);
+  const why = checkPlay(g, p, a.up, a.hidden ?? -1, a.r, a.hr);
   if (why) return false;
   const n = a.up.length + (a.hidden >= 0 ? 1 : 0);
+  const k = kdRead(g, a.up, a.hidden ?? -1, a.hr);
+  if (k) { doPlay(g, p, { r: k.lo, n, up: a.up, hidden: a.hidden ?? -1, kd: k }); return true; }
   doPlay(g, p, { r: a.up.length ? upRank(a.up) : a.r, n, up: a.up, hidden: a.hidden ?? -1 });
   return true;
 }
 
 // 人が出そうとしている手が出せるか（出せないときは理由）
-function checkPlay(g, p, up, hidden, r) {
+function checkPlay(g, p, up, hidden, r, hr) {
   const h = g.hands[p], n = up.length + (hidden >= 0 ? 1 : 0);
   if (!n) return 'カードをえらんでね';
   if ([...up, hidden].some(c => c >= 0 && !h.includes(c))) return '手札にないカード';
   if (new Set([...up, hidden]).size !== up.length + 1) return 'おなじカード';
   const ur = upRank(up);
-  if (up.some(c => !isJk(c) && rankOf(c) !== ur)) return '表で出すカードは同じ数字だけ（ジョーカーはどの数字にもなる）';
+  const k = kdRead(g, up, hidden, hr);
+  if (k) { // 階段
+    if (hidden >= 0 && g.lim && g.single[p] <= 0) return `伏せられるのは 1 試合に ${g.rule.hides} 回まで（もう使った）`;
+    if (k.hr < 0 && hidden >= 0) return '伏せたカードを何と言うかえらんでね';
+    if (!beatsKd(g, k.lo, n)) return !g.field.kd ? '場は階段ではないので、階段は出せない' : g.field.n !== n ? `場と同じ ${g.field.n} 枚の階段で出してね` : '場より強い階段を出してね';
+    return '';
+  }
+  if (g.field && g.field.kd) return `場は階段。同じマークで続いた ${g.field.n} 枚を出してね`;
+  if (up.some(c => !isJk(c) && rankOf(c) !== ur)) return kdOn(g) ? '同じ数字か、同じマークで続いた 3 枚以上（階段）だけ出せる' : '表で出すカードは同じ数字だけ（ジョーカーはどの数字にもなる）';
   if (ur === JK && hidden >= 0) return 'ジョーカーだけで出すときは伏せられない';
   if (hidden >= 0 && g.lim && g.single[p] <= 0) return `伏せられるのは 1 試合に ${g.rule.hides} 回まで（もう使った）`;
   if (n === 1 && hidden >= 0 && g.single[p] <= 0) return '1 枚だけ伏せるのは 1 試合に 1 回まで（もう使った）';
@@ -526,6 +613,6 @@ function step(g) {
 
 function play(opt) { const g = newGame(opt); while (!step(g)); return g; }
 
-const BF = { JK, isJk, upRank, R5, R7, R10, RJ, RQ, show, RANKS, RULES, BASE, R8, newGame, step, act, play, rng, name, rankOf, str, beats, checkPlay, botChal, resolveChal, choose, _internal: { impossible, options, choose, giveChoice, counts, botBomb } };
+const BF = { kdOn, kdRead, kdLie, beatsKd, JK, isJk, upRank, R5, R7, R10, RJ, RQ, show, RANKS, RULES, BASE, R8, newGame, step, act, play, rng, name, rankOf, str, beats, checkPlay, botChal, resolveChal, choose, _internal: { impossibleKd, kdOpts, impossible, options, choose, giveChoice, counts, botBomb } };
 if (typeof module !== 'undefined') module.exports = BF;
 if (typeof window !== 'undefined') window.BF = BF;

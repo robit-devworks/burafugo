@@ -15,6 +15,9 @@ const cpuNames = np => [{ n: 'あなた' }, ...CPU_N.slice(0, np - 1).map(([i, n
 // 人数（3〜8・localStorage の burafugo-np・はじめ 4）
 let NP = Math.max(3, Math.min(8, +localStorage.getItem('burafugo-np') || 4));
 const RK = r => (r === BF.JK ? 'ジョーカー' : BF.RANKS[r]);
+// 階段の名前（例：♠5〜7 の階段）
+const KD = k => `${'♠♥♦♣'[k.s]}${RK(k.lo)}〜${RK(k.lo + k.n - 1)}`;
+const KDC = (r, s) => '♠♥♦♣'[s] + RK(r);
 
 let bombSel = new Set(), got = new Set(), playId = 0, wasMy = false, g, sel, claimR, giveSel, lastPlay, timers = [], chalT = null, bubbles = {}, logs = [], my, busyUntil = 0;
 
@@ -172,9 +175,14 @@ function drain() {
   if (ON && ON.host) hostEv(evs);
   for (const e of evs) {
     if (e.t === 'play') {
-      lastPlay = { id: ++playId, p: e.p, r: e.r, n: e.n, up: e.up, hidden: e.hidden, shown: -1, res: '' }; SE.play();
-      bub(e.p, `${RK(e.r)}×${e.n}${e.hidden ? ' 伏' : ''}`);
-      log(`${SHORT[e.p]}：${RK(e.r)} を ${e.n} 枚${e.hidden ? '（1 枚伏せ）' : ''}`);
+      lastPlay = { id: ++playId, p: e.p, r: e.r, n: e.n, up: e.up, hidden: e.hidden, kd: e.kd || null, shown: -1, res: '' }; SE.play();
+      if (e.kd) {
+        bub(e.p, `階段${e.hidden ? ' 伏' : ''}`);
+        log(`${SHORT[e.p]}：${KD(e.kd)} の階段${e.hidden ? `（${KDC(e.kd.hr, e.kd.s)} を伏せた）` : ''}`);
+      } else {
+        bub(e.p, `${RK(e.r)}×${e.n}${e.hidden ? ' 伏' : ''}`);
+        log(`${SHORT[e.p]}：${RK(e.r)} を ${e.n} 枚${e.hidden ? '（1 枚伏せ）' : ''}`);
+      }
     } else if (e.t === 'pass') { bub(e.p, 'パス'); log(`${SHORT[e.p]}：パス`); SE.pass(); }
     else if (e.t === 'nochal') {
       if (e.card !== undefined) { // 答え合わせ：伏せたカードを見せる
@@ -334,12 +342,18 @@ function current() {
   const hid = [...sel].find(([, v]) => v === 'hid');
   const hidden = hid ? hid[0] : -1;
   const r = up.length ? BF.upRank(up) : claimR;
-  return { up, hidden, r };
+  return { up, hidden, r, hr: claimR };
 }
 
+// いま出そうとしている手がうそか（階段は伏せたカードの数字とマークまで）
+function curLie(cur) {
+  if (cur.hidden < 0) return false;
+  const k = BF.kdRead(g, cur.up, cur.hidden, cur.hr);
+  return k ? BF.kdLie(k, cur.hidden) : !BF.isJk(cur.hidden) && BF.rankOf(cur.hidden) !== cur.r;
+}
 function mineNote(mv) {
   if (mv.hidden < 0) { my.pend = null; return; }
-  const lie = !BF.isJk(mv.hidden) && BF.rankOf(mv.hidden) !== mv.r;
+  const lie = curLie(mv);
   if (lie) my.lie++; else my.trap++;
   my.pend = { lie };
 }
@@ -353,7 +367,7 @@ $('playBtn').onclick = () => {
   }
   if (!myTurn()) return;
   const cur = current();
-  if (BF.checkPlay(g, 0, cur.up, cur.hidden, cur.r)) return;
+  if (BF.checkPlay(g, 0, cur.up, cur.hidden, cur.r, cur.hr)) return;
   mineNote(cur);
   const sels = [...document.querySelectorAll('#hand .card.up, #hand .card.hid')];
   if (sels.length) { const rs = sels.map(x => x.getBoundingClientRect()); const l = Math.min(...rs.map(r => r.left)), t = Math.min(...rs.map(r => r.top)); srcRect = { left: l, top: t, width: Math.max(...rs.map(r => r.right)) - l, height: rs[0].height }; }
@@ -384,6 +398,7 @@ function flyIn(els, p) {
 }
 
 // ---- 描く ----
+const pdClaim = pd => (pd.kd ? `${SHORT[pd.p]}：「<b>${KD(pd.kd)}</b> の階段」` : `${SHORT[pd.p]}：「<b>${RK(pd.r)}</b> を ${pd.n} 枚」`);
 // 順番の印：はじめに出した人が ①、そこから出す順に ②③…（2026-12-13・本人）
 const ORD = '①②③④⑤⑥⑦⑧';
 const ordOf = p => (g && g.first != null ? ORD[(p - g.first + g.np) % g.np] + ' ' : '');
@@ -413,19 +428,20 @@ function render() {
   const f = $('field'); f.innerHTML = '';
   const lp = lastPlay;
   if (lp && !lp.gone && g.field) {
-    $('claim').innerHTML = `${SHORT[lp.p]}：「<b>${RK(lp.r)}</b> を ${lp.n} 枚」`;
+    $('claim').innerHTML = lp.kd ? `${SHORT[lp.p]}：「<b>${KD(lp.kd)}</b> の階段」` : `${SHORT[lp.p]}：「<b>${RK(lp.r)}</b> を ${lp.n} 枚」`;
     const fresh = f.dataset.k !== String(lp.id), flip = lp.shown >= 0 && !lp.flipped;
     f.dataset.k = lp.id;
-    const els = lp.up.map(c => cardEl(c));
+    const els = (lp.kd ? [...lp.up].sort((a, b) => BF.rankOf(a) - BF.rankOf(b)) : lp.up).map(c => cardEl(c));
     if (lp.hidden) {
-      els.push(lp.shown >= 0 ? cardEl(lp.shown, { cls: lp.res + (flip ? ' flip' : ''), lbl: lp.lbl || (lp.res === 'bad' ? 'うそ！' : '本物') }) : cardEl(-1, { lbl: '伏せた' }));
+      const he = lp.shown >= 0 ? cardEl(lp.shown, { cls: lp.res + (flip ? ' flip' : ''), lbl: lp.lbl || (lp.res === 'bad' ? 'うそ！' : '本物') }) : cardEl(-1, { lbl: lp.kd ? KDC(lp.kd.hr, lp.kd.s) + '？' : '伏せた' });
+      if (lp.kd) els.splice(lp.up.filter(c => BF.rankOf(c) < lp.kd.hr).length, 0, he); else els.push(he); // 階段は伏せたカードを言った数字の場所に
       if (flip) lp.flipped = true;
     }
     els.forEach(el => f.appendChild(el));
     if (fresh && !AUTO) flyIn(els, lp.p);
   } else if (g.phase === 'chal' && g.pend) {
     const pd = g.pend;
-    $('claim').innerHTML = `${SHORT[pd.p]}：「<b>${RK(pd.r)}</b> を ${pd.n} 枚」`;
+    $('claim').innerHTML = pdClaim(pd);
     for (const c of pd.up) f.appendChild(cardEl(c));
     f.appendChild(cardEl(-1, { lbl: '伏せた' }));
   } else {
@@ -433,7 +449,7 @@ function render() {
     f.innerHTML = '<div class="empty">（だれも出していない）</div>'; f.dataset.k = '';
   }
   if (g.phase === 'chal' && g.pend && lp) { // 指摘を待っている間
-    $('claim').innerHTML = `${SHORT[g.pend.p]}：「<b>${RK(g.pend.r)}</b> を ${g.pend.n} 枚」`;
+    $('claim').innerHTML = pdClaim(g.pend);
   }
   $('log').innerHTML = logs.map(s => `<div>${s}</div>`).join('');
   // 自分
@@ -484,7 +500,7 @@ function render() {
     const cur = current();
     ps.disabled = !g.field;
     if (!sel.size) {
-      hint.textContent = g.field ? `${RK(g.field.r)} より強い数字を ${g.field.n} 枚。タップ：えらぶ→伏せる・↑出す・↓もどす` : 'あなたから。タップ：えらぶ→伏せる・↑出す・↓もどす';
+      hint.textContent = g.field ? (g.field.kd ? `${KD({ lo: g.field.r, n: g.field.n, s: 0 }).slice(1)} より強い ${g.field.n} 枚の階段（同じマークで続いた数字）。タップ：えらぶ→伏せる・↑出す` : `${RK(g.field.r)} より強い数字を ${g.field.n} 枚。タップ：えらぶ→伏せる・↑出す・↓もどす`) : 'あなたから。タップ：えらぶ→伏せる・↑出す・↓もどす';
       pb.textContent = '出す'; pb.disabled = true;
     } else {
       if (!cur.up.length && cur.hidden >= 0) { // 1 枚だけ伏せる：何と言うかえらぶ
@@ -496,13 +512,22 @@ function render() {
           ranks.appendChild(b);
         }
       }
-      const why = BF.checkPlay(g, 0, cur.up, cur.hidden, cur.r);
+      const kd = BF.kdRead(g, cur.up, cur.hidden, cur.hr);
+      if (kd && cur.hidden >= 0 && kd.opts.length > 1) { // 階段の端を伏せる：上か下か、何と言うかえらぶ
+        ranks.hidden = false; ranks.innerHTML = '';
+        for (const r of kd.opts) {
+          const b = document.createElement('button'); b.textContent = KDC(r, kd.s) + ' と言う'; if (r === claimR) b.className = 'on';
+          b.onclick = () => { claimR = r; render(); };
+          ranks.appendChild(b);
+        }
+      }
+      const why = BF.checkPlay(g, 0, cur.up, cur.hidden, cur.r, cur.hr);
       const n = cur.up.length + (cur.hidden >= 0 ? 1 : 0);
       if (why) { hint.textContent = why; hint.className = 'hint err'; pb.textContent = '出す'; pb.disabled = true; }
       else {
-        const lie = cur.hidden >= 0 && !BF.isJk(cur.hidden) && BF.rankOf(cur.hidden) !== cur.r;
-        hint.textContent = cur.hidden >= 0 ? (lie ? '伏せたカードはうそ。ばれたら 1 枚押しつけられる' : '伏せたカードは本物。「うそ！」と言った人に 1 枚押しつけられる。伏せると、流れたときに先手を取れない') : '';
-        pb.textContent = `${RK(cur.r)} を ${n} 枚出す${cur.hidden >= 0 ? '（1 枚伏せ）' : ''}`; pb.disabled = false;
+        const lie = curLie(cur);
+        hint.textContent = cur.hidden >= 0 ? (kd ? `伏せたカードを ${KDC(kd.hr, kd.s)} と言う。` : '') + (lie ? '伏せたカードはうそ。ばれたら 1 枚押しつけられる' : '伏せたカードは本物。「うそ！」と言った人に 1 枚押しつけられる。伏せると、流れたときに先手を取れない') : '';
+        pb.textContent = kd ? `${KD(kd)} の階段を出す${cur.hidden >= 0 ? '（1 枚伏せ）' : ''}` : `${RK(cur.r)} を ${n} 枚出す${cur.hidden >= 0 ? '（1 枚伏せ）' : ''}`; pb.disabled = false;
       }
     }
   } else {
@@ -596,7 +621,7 @@ function viewOf(s) {
     hands: A(g.hands).map((h, i) => (i ? h.map(() => -1) : h.slice())),
     out: g.out.map(R), passed: A(g.passed), single: A(g.single),
     field: g.field && { ...g.field, by: R(g.field.by) },
-    pend: g.pend && { p: R(g.pend.p), r: g.pend.r, n: g.pend.n, up: g.pend.up.slice() },
+    pend: g.pend && { p: R(g.pend.p), r: g.pend.r, n: g.pend.n, up: g.pend.up.slice(), kd: g.pend.kd },
     gv: g.gv && { from: R(g.gv.from), to: R(g.gv.to), k: g.gv.k, fx: g.gv.fx },
     back: g.back,
     sr: SER && { n: SER.n, i: SER.i, pts: A(SER.pts) }, // 勝ち点
@@ -623,7 +648,7 @@ function onRemote(s, a) {
   if (a.t === 'bomb') { if (g.phase === 'bomb' && g.gv.from === s && BF.act(g, { t: 'bomb', ranks: a.ranks })) { clearHum(); loop(); } return; }
   if (a.t === 'give') { if (g.phase === 'give' && g.gv.from === s && Array.isArray(a.cards) && BF.act(g, { t: 'give', cards: a.cards })) { clearHum(); loop(); } return; }
   if (g.phase !== 'turn' || g.turn !== s) return;
-  const ok = a.t === 'pass' ? BF.act(g, { t: 'pass' }) : a.t === 'play' && Array.isArray(a.up) && BF.act(g, { t: 'play', up: a.up, hidden: a.hidden, r: a.r });
+  const ok = a.t === 'pass' ? BF.act(g, { t: 'pass' }) : a.t === 'play' && Array.isArray(a.up) && BF.act(g, { t: 'play', up: a.up, hidden: a.hidden, r: a.r, hr: a.hr });
   if (ok) { clearHum(); loop(); } else { ON.last = {}; hostPub(); } // 出せなかったら、いまの形を送りなおす
 }
 // ---- 友だち（ゲスト） ----
@@ -784,6 +809,7 @@ const LOCAL = [ // [キー, 名前, 説明, はじめから入っている（no8
   ['j11', '11 バック', 'J を出すと、流れるまで強さが逆'], ['s7', '7 渡し', '7 の枚数だけ、次の人にカードを渡す'],
   ['t10', '10 捨て', '10 の枚数だけ、カードを捨てる'], ['qb', 'Q ボンバー', 'Q の枚数だけ数字をえらび、全員がその数字を捨てる'],
   ['s5', '5 スキップ', '5 の枚数だけ、次の人をとばす'], ['sp3', 'スペ 3 返し', '1 枚のジョーカーに ♠3 を出せる（ジョーカーありのとき）'],
+  ['kd', '階段（6 人以上）', '同じマークで続いた数字を 3 枚以上まとめて出せる。1 枚伏せてもいい（トランプ 2 組のときだけ）'],
 ];
 let OPT = { reveal: localStorage.getItem('burafugo-reveal') !== '0', lead: localStorage.getItem('burafugo-lead') === 'chal' ? 'chal' : 'next', jk: 0, ser: 1 };
 try { Object.assign(OPT, JSON.parse(localStorage.getItem('burafugo-opts') || '{}')); } catch (_) {}
