@@ -244,7 +244,16 @@ function options(g, p) {
 }
 
 // ボットが手を選ぶ（null ならパス）
-function choose(g, p) {
+// rule.mh：2 枚以上出すときは必ず 1 枚伏せる（ローカルルール・2026-12-14・本人）。ボットの手で伏せていなければ、表のカードを 1 枚伏せる（本物を伏せる）
+function choose(g, p) { const mv = choose0(g, p); return g.rule.mh ? mustHide(mv) : mv; }
+function mustHide(mv) {
+  if (!mv || mv.bell !== undefined || mv.n < 2 || mv.hidden >= 0 || !mv.up || mv.up.length < 2) return mv;
+  const up = [...mv.up]; let i = up.findIndex(c => !isJk(c)); if (i < 0) i = up.length - 1;
+  const hidden = up.splice(i, 1)[0], o = { ...mv, up, hidden };
+  if (mv.kd) { o.hr = rankOf(hidden); o.kd = { ...mv.kd, hr: rankOf(hidden) }; }
+  return o;
+}
+function choose0(g, p) {
   const { opts, byStr } = options(g, p), B = g.bots[p], R = g.R, h = g.hands[p];
   // 🔔 号令の札：手札が号令の札だけなら出す。出せないとき（パスしそう）は半分くらい・先に出すときはたまに
   const bell = h.find(isBell);
@@ -278,7 +287,7 @@ function choose(g, p) {
     if (o.n > 3) return false;
     const j = junkFor(o.r); if (j === undefined) return false;
     if (o.n === 1) return !pick && h.length <= 3;                         // 1 枚出しのうそは、出せないときに上がりが近いときだけ
-    if (o.r === R8) return true;                                          // うその 8 切りで先手をとる
+    if (o.r === R8) return str(g, rankOf(j)) < 9;                         // うその 8 切りで先手をとる（強いカードは捨てない。革命中は 3・4 などが強い・2026-12-14）
     if (str(g, rankOf(j)) >= str(g, o.r)) return false;                   // 捨てるカードが宣言より強いなら意味がない
     if (g.rule.flush && !g.lead) return true;                             // 通れば場が流れて先手がとれる
     if (g.lead) return str(g, o.r) <= 6 || h.length <= 4;                 // 弱い位にひとりぼっちのカードをつけて減らす
@@ -381,7 +390,7 @@ function botChal(g) {
   for (let q = 0; q < g.np; q++) {
     if (q === pd.p || isHuman(g, q) || !alive(g, q)) continue;
     const imp = pd.kd ? impossibleKd(g, q, pd.p, pd.kd.hr, pd.kd.s) : impossible(g, q, pd.p, pd.r, pd.up, pd.hidden2 >= 0 ? 2 : 1);
-    if (imp || g.R() < g.bots[q].chal) want.push(q);
+    if (imp || g.R() < g.bots[q].chal * (g.rule.mh && pd.n >= 2 ? 0.4 : 1)) want.push(q); // 2 枚以上は伏せる：伏せは本物が多いので、勘の指摘は少なめ
   }
   return want;
 }
@@ -631,12 +640,14 @@ function checkPlay(g, p, up, hidden, r, hr) {
   if (k) { // 階段
     if (hidden >= 0 && g.lim && g.single[p] <= 0) return `伏せられるのは 1 試合に ${g.rule.hides} 回まで（もう使った）`;
     if (k.hr < 0 && hidden >= 0) return '伏せたカードを何と言うかえらんでね';
+    if (g.rule.mh && hidden < 0) return '2 枚以上出すときは、1 枚伏せてね（カードをもう一度タップ）';
     if (!beatsKd(g, k.lo, n)) return !g.field.kd ? '場は階段ではないので、階段は出せない' : g.field.n !== n ? `場と同じ ${g.field.n} 枚の階段で出してね` : '場より強い階段を出してね';
     return '';
   }
   if (g.field && g.field.kd) return `場は階段。同じマークで続いた ${g.field.n} 枚を出してね`;
   if (up.some(c => !isJk(c) && rankOf(c) !== ur)) return kdOn(g) ? '同じ数字か、同じマークで続いた 3 枚以上（階段）だけ出せる' : '表で出すカードは同じ数字だけ（ジョーカーはどの数字にもなる）';
-  if (ur === JK && hidden >= 0) return 'ジョーカーだけで出すときは伏せられない';
+  if (ur === JK && hidden >= 0 && !(g.rule.mh && n >= 2)) return 'ジョーカーだけで出すときは伏せられない';
+  if (g.rule.mh && n >= 2 && hidden < 0) return '2 枚以上出すときは、1 枚伏せてね（カードをもう一度タップ）';
   if (hidden >= 0 && g.lim && g.single[p] <= 0) return `伏せられるのは 1 試合に ${g.rule.hides} 回まで（もう使った）`;
   if (n === 1 && hidden >= 0 && g.single[p] <= 0) return '1 枚だけ伏せるのは 1 試合に 1 回まで（もう使った）';
   const rr = up.length ? ur : r;
